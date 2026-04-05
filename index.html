@@ -1,0 +1,554 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Bow & Arrow: Balloon Pop</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            user-select: none;
+        }
+
+        body {
+            min-height: 100vh;
+            background: linear-gradient(145deg, #1a472a 0%, #0e2a1a 100%);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-family: 'Segoe UI', 'Courier New', monospace;
+            overflow: hidden;
+        }
+
+        .game-container {
+            background: #2b5e2f;
+            padding: 20px;
+            border-radius: 64px;
+            box-shadow: 0 20px 35px rgba(0,0,0,0.5), inset 0 1px 4px rgba(255,255,200,0.3);
+        }
+
+        canvas {
+            display: block;
+            margin: 0 auto;
+            border-radius: 32px;
+            box-shadow: 0 12px 28px black;
+            cursor: crosshair;
+            background: radial-gradient(circle at 20% 40%, #87CEEB, #2c5a2e);
+            transition: filter 0.1s;
+        }
+
+        .info {
+            display: flex;
+            justify-content: space-between;
+            align-items: baseline;
+            margin-top: 18px;
+            padding: 0 18px;
+            color: #f9e7b3;
+            text-shadow: 2px 2px 0 #5a3e1a;
+            font-weight: bold;
+        }
+
+        .score-box {
+            background: #2c1a0e;
+            padding: 6px 20px;
+            border-radius: 60px;
+            font-size: 1.8rem;
+            letter-spacing: 2px;
+            backdrop-filter: blur(2px);
+            box-shadow: inset 0 1px 3px #ffd966, 0 4px 8px black;
+        }
+
+        .score-box span {
+            color: #ffd966;
+            font-size: 2rem;
+            font-weight: 800;
+        }
+
+        .hint {
+            background: #231f1b80;
+            padding: 6px 18px;
+            border-radius: 60px;
+            font-size: 0.9rem;
+            font-weight: bold;
+            backdrop-filter: blur(3px);
+        }
+
+        @keyframes popFlash {
+            0% { transform: scale(1); opacity: 1; }
+            100% { transform: scale(1.6); opacity: 0; }
+        }
+    </style>
+</head>
+<body>
+<div>
+    <div class="game-container">
+        <canvas id="gameCanvas" width="800" height="450"></canvas>
+        <div class="info">
+            <div class="hint">🎯 MOVE MOUSE → AIM &nbsp;&nbsp;|&nbsp;&nbsp; 💥 CLICK → SHOOT</div>
+            <div class="score-box">🎈 POP! <span id="scoreValue">0</span></div>
+        </div>
+    </div>
+</div>
+
+<script>
+    (function(){
+        // ----- CANVAS -----
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        
+        // dimensions
+        const W = 800, H = 450;
+        canvas.width = W;
+        canvas.height = H;
+        
+        // ----- GAME OBJECTS -----
+        // Bow anchor (where arrow nock sits)
+        const bowX = 85;
+        let bowY = H/2;
+        
+        // Balloon
+        let balloon = {
+            x: 680,
+            y: H/2 - 20,
+            radius: 19,
+            popped: false
+        };
+        
+        let score = 0;
+        let scoreElement = document.getElementById('scoreValue');
+        
+        // Arrow dynamics
+        let state = "aim";   // "aim" or "shoot"
+        let arrowTipX = bowX, arrowTipY = bowY;
+        let arrowAngle = 0;      // radians (pointing direction)
+        let arrowVX = 0, arrowVY = 0;
+        const ARROW_LEN = 38;     // total arrow length from nock to tip
+        const ARROW_SPEED = 9.2;  // pixels per frame
+        
+        // Aiming angle (updated by mouse)
+        let aimAngle = 0;          // default point right
+        let mouseX = bowX + 60, mouseY = bowY; // start aiming slightly right
+        
+        // Helper: update aim angle based on mouse position relative to bow anchor
+        function updateAimAngleFromMouse() {
+            let dx = mouseX - bowX;
+            let dy = mouseY - bowY;
+            aimAngle = Math.atan2(dy, dx);
+            // optional: keep arrow from pointing too extreme? but it's fun
+        }
+        
+        // ----- UTILITIES -----
+        function updateScoreUI() {
+            scoreElement.innerText = score;
+        }
+        
+        // respawn balloon at random Y (right side)
+        function respawnBalloon() {
+            let minY = 45;
+            let maxY = H - 45;
+            let randY = Math.floor(Math.random() * (maxY - minY + 1) + minY);
+            balloon.x = 710;   // far right
+            balloon.y = randY;
+            balloon.radius = 19;
+            // tiny bounce effect: not needed but fresh
+        }
+        
+        // Collision check (arrow tip vs balloon)
+        function checkHitAndHandle() {
+            if(state !== "shoot") return false;
+            const dx = arrowTipX - balloon.x;
+            const dy = arrowTipY - balloon.y;
+            const dist = Math.hypot(dx, dy);
+            if(dist < balloon.radius + 5) {  // +5 for generous hit feeling
+                // HIT! balloon POP!
+                score++;
+                updateScoreUI();
+                // instant visual pop effect via quick flash (will draw in animation)
+                // respawn balloon at new position
+                respawnBalloon();
+                // reset arrow to aiming state
+                state = "aim";
+                // small bonus: add a little screen shake feel (just subtle)
+                canvas.style.transform = "translateX(2px)";
+                setTimeout(() => { canvas.style.transform = ""; }, 50);
+                return true;
+            }
+            return false;
+        }
+        
+        // reset arrow after miss (out of bounds)
+        function resetToAim() {
+            if(state === "shoot") {
+                state = "aim";
+            }
+        }
+        
+        // ----- DRAWING ENGINE (cool style) -----
+        function drawBackground() {
+            // dynamic gradient sky
+            const grad = ctx.createLinearGradient(0, 0, 0, H);
+            grad.addColorStop(0, "#c3e2f7");
+            grad.addColorStop(0.7, "#b0d2b0");
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, 0, W, H);
+            // fluffy clouds (simple)
+            ctx.fillStyle = "rgba(255,255,240,0.7)";
+            ctx.beginPath();
+            ctx.ellipse(120, 50, 45, 35, 0, 0, Math.PI*2);
+            ctx.ellipse(170, 40, 55, 40, 0, 0, Math.PI*2);
+            ctx.ellipse(220, 55, 40, 32, 0, 0, Math.PI*2);
+            ctx.fill();
+            ctx.beginPath();
+            ctx.ellipse(620, 70, 55, 38, 0, 0, Math.PI*2);
+            ctx.ellipse(680, 60, 45, 35, 0, 0, Math.PI*2);
+            ctx.fill();
+            // grass blades
+            ctx.fillStyle = "#578b34";
+            for(let i=0;i<18;i++){
+                ctx.beginPath();
+                ctx.moveTo(i*50, H-18);
+                ctx.lineTo(i*50+12, H-48);
+                ctx.lineTo(i*50-12, H-48);
+                ctx.fill();
+            }
+        }
+        
+        function drawBow() {
+            // elegant wooden bow
+            const bowCenterY = bowY;
+            ctx.save();
+            ctx.shadowBlur = 0;
+            // main bow limb (curved)
+            ctx.beginPath();
+            ctx.moveTo(bowX-8, bowCenterY-40);
+            ctx.quadraticCurveTo(bowX-28, bowCenterY, bowX-8, bowCenterY+40);
+            ctx.lineWidth = 14;
+            ctx.strokeStyle = "#8B5A2B";
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(bowX-8, bowCenterY-38);
+            ctx.quadraticCurveTo(bowX-25, bowCenterY, bowX-8, bowCenterY+38);
+            ctx.lineWidth = 7;
+            ctx.strokeStyle = "#CD9A5B";
+            ctx.stroke();
+            // bow grip
+            ctx.beginPath();
+            ctx.ellipse(bowX-12, bowCenterY, 9, 20, 0.2, 0, Math.PI*2);
+            ctx.fillStyle = "#A56B2F";
+            ctx.fill();
+            ctx.beginPath();
+            ctx.ellipse(bowX-11, bowCenterY, 5, 14, 0.1, 0, Math.PI*2);
+            ctx.fillStyle = "#D49A5A";
+            ctx.fill();
+            // string (elastic line)
+            ctx.beginPath();
+            ctx.moveTo(bowX-8, bowCenterY-38);
+            ctx.lineTo(bowX, bowCenterY);
+            ctx.lineTo(bowX-8, bowCenterY+38);
+            ctx.lineWidth = 2.2;
+            ctx.strokeStyle = "#EEDDAA";
+            ctx.setLineDash([4, 5]);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            
+            // decorative notch
+            ctx.beginPath();
+            ctx.arc(bowX-2, bowCenterY, 4, 0, Math.PI*2);
+            ctx.fillStyle = "#E4B363";
+            ctx.fill();
+            ctx.restore();
+        }
+        
+        // draw arrow at given tip position with given angle (rad)
+        function drawArrow(tipX, tipY, angleRad) {
+            ctx.save();
+            ctx.translate(tipX, tipY);
+            ctx.rotate(angleRad);
+            // arrow shaft
+            ctx.beginPath();
+            ctx.moveTo(-ARROW_LEN, 0);
+            ctx.lineTo(0, 0);
+            ctx.lineWidth = 3.5;
+            ctx.strokeStyle = "#2C1E0F";
+            ctx.shadowBlur = 2;
+            ctx.stroke();
+            ctx.lineWidth = 1.8;
+            ctx.strokeStyle = "#C9AE5D";
+            ctx.stroke();
+            // arrowhead (sharp)
+            ctx.beginPath();
+            ctx.moveTo(0, 0);
+            ctx.lineTo(-9, -5);
+            ctx.lineTo(-9, 5);
+            ctx.fillStyle = "#D43F1A";
+            ctx.fill();
+            ctx.beginPath();
+            ctx.moveTo(-3, 0);
+            ctx.lineTo(-11, -3);
+            ctx.lineTo(-11, 3);
+            ctx.fillStyle = "#FF5E2E";
+            ctx.fill();
+            // fletching (feathers)
+            ctx.beginPath();
+            ctx.moveTo(-ARROW_LEN+6, 0);
+            ctx.lineTo(-ARROW_LEN+2, -7);
+            ctx.lineTo(-ARROW_LEN-2, -4);
+            ctx.fillStyle = "#DAA520";
+            ctx.fill();
+            ctx.beginPath();
+            ctx.moveTo(-ARROW_LEN+6, 0);
+            ctx.lineTo(-ARROW_LEN+2, 7);
+            ctx.lineTo(-ARROW_LEN-2, 4);
+            ctx.fill();
+            ctx.restore();
+        }
+        
+        function drawBalloon() {
+            ctx.save();
+            // slight floating bounce effect
+            const bob = Math.sin(Date.now() * 0.006) * 1.5;
+            const balloonY = balloon.y + bob;
+            // balloon string
+            ctx.beginPath();
+            ctx.moveTo(balloon.x, balloonY + balloon.radius - 2);
+            ctx.lineTo(balloon.x - 3, balloonY + balloon.radius + 9);
+            ctx.lineTo(balloon.x + 4, balloonY + balloon.radius + 14);
+            ctx.lineWidth = 2;
+            ctx.strokeStyle = "#7C5E3A";
+            ctx.stroke();
+            // balloon main body
+            const grad = ctx.createRadialGradient(balloon.x-5, balloonY-5, 5, balloon.x, balloonY, balloon.radius+2);
+            grad.addColorStop(0, "#FF4D6D");
+            grad.addColorStop(1, "#C9184A");
+            ctx.fillStyle = grad;
+            ctx.shadowBlur = 6;
+            ctx.shadowColor = "rgba(0,0,0,0.3)";
+            ctx.beginPath();
+            ctx.ellipse(balloon.x, balloonY, balloon.radius, balloon.radius*1.08, 0, 0, Math.PI*2);
+            ctx.fill();
+            ctx.shadowBlur = 0;
+            // highlight
+            ctx.beginPath();
+            ctx.ellipse(balloon.x-5, balloonY-5, 5, 4, 0, 0, Math.PI*2);
+            ctx.fillStyle = "rgba(255,255,210,0.65)";
+            ctx.fill();
+            // balloon knot
+            ctx.beginPath();
+            ctx.fillStyle = "#B65C2E";
+            ctx.ellipse(balloon.x, balloonY+balloon.radius-2, 3, 4, 0, 0, Math.PI*2);
+            ctx.fill();
+            ctx.restore();
+        }
+        
+        function drawAimingGuide() {
+            if(state !== "aim") return;
+            // draw a subtle wind line / aim assist (dotted line from bow to cursor direction)
+            const tipX = bowX + ARROW_LEN * Math.cos(aimAngle);
+            const tipY = bowY + ARROW_LEN * Math.sin(aimAngle);
+            ctx.beginPath();
+            ctx.moveTo(bowX, bowY);
+            ctx.lineTo(tipX, tipY);
+            ctx.lineWidth = 1.8;
+            ctx.setLineDash([6, 8]);
+            ctx.strokeStyle = "#FFF9C4";
+            ctx.shadowBlur = 0;
+            ctx.stroke();
+            ctx.setLineDash([]);
+            // small crosshair near tip effect
+            ctx.beginPath();
+            ctx.arc(tipX, tipY, 4, 0, Math.PI*2);
+            ctx.strokeStyle = "#FFE484";
+            ctx.lineWidth = 1.5;
+            ctx.stroke();
+        }
+        
+        function drawScoreGlow() {
+            ctx.font = "bold 26monospace";
+            ctx.shadowBlur = 0;
+            ctx.fillStyle = "#FEF1BF";
+            ctx.shadowColor = "#472200";
+            ctx.fillText("⚡", 20, 50);
+        }
+        
+        // main render
+        function render() {
+            drawBackground();
+            drawBow();
+            drawBalloon();
+            
+            // draw arrow based on game state
+            if(state === "aim") {
+                // compute tip position for current aim angle
+                const aimTipX = bowX + ARROW_LEN * Math.cos(aimAngle);
+                const aimTipY = bowY + ARROW_LEN * Math.sin(aimAngle);
+                drawArrow(aimTipX, aimTipY, aimAngle);
+                drawAimingGuide();
+            } 
+            else if(state === "shoot") {
+                drawArrow(arrowTipX, arrowTipY, arrowAngle);
+            }
+            
+            // extra floating particles (pop effect style)
+            ctx.font = "bold 32px 'Segoe UI'";
+            ctx.shadowBlur = 0;
+            // Score indicator with style
+            ctx.font = "bold 28monospace";
+            ctx.fillStyle = "#FFE2A4";
+            ctx.shadowColor = "black";
+            ctx.fillText("🏹", 15, 70);
+            ctx.font = "bold 24monospace";
+            ctx.fillStyle = "#FFDD99";
+            ctx.fillText("x"+score, 60, 72);
+            
+            // little aim reminder (when aiming)
+            if(state === "aim") {
+                ctx.font = "bold 12px monospace";
+                ctx.fillStyle = "#FFFAD6";
+                ctx.shadowBlur = 2;
+                ctx.fillText("← aim →", bowX-30, bowY-45);
+            }
+        }
+        
+        // ----- PHYSICS UPDATE -----
+        function updateShoot() {
+            if(state !== "shoot") return;
+            
+            // move arrow tip
+            arrowTipX += arrowVX;
+            arrowTipY += arrowVY;
+            
+            // collision with balloon (first priority)
+            const wasHit = checkHitAndHandle();
+            if(wasHit) {
+                // after hit state changed to aim, stop further movement
+                return;
+            }
+            
+            // Out of bounds check (miss)
+            if(arrowTipX < -30 || arrowTipX > W+60 || arrowTipY < -50 || arrowTipY > H+70) {
+                state = "aim";
+                return;
+            }
+        }
+        
+        // ----- SHOOT ACTION -----
+        function shootArrow() {
+            if(state !== "aim") return;  // only shoot while aiming
+            
+            // current aiming angle
+            const shootAngle = aimAngle;
+            // starting tip position: from bow extended to full length (realistic)
+            const startTipX = bowX + ARROW_LEN * Math.cos(shootAngle);
+            const startTipY = bowY + ARROW_LEN * Math.sin(shootAngle);
+            
+            arrowTipX = startTipX;
+            arrowTipY = startTipY;
+            arrowAngle = shootAngle;
+            arrowVX = ARROW_SPEED * Math.cos(shootAngle);
+            arrowVY = ARROW_SPEED * Math.sin(shootAngle);
+            
+            state = "shoot";
+            
+            // tiny twang sound effect (vibration feedback if supported)
+            if(navigator.vibrate) navigator.vibrate(25);
+            // visual kick
+            canvas.style.transform = "scale(0.99)";
+            setTimeout(() => { canvas.style.transform = ""; }, 80);
+        }
+        
+        // ----- MOUSE & AIM TRACKING -----
+        function getMousePos(e) {
+            const rect = canvas.getBoundingClientRect();
+            const scaleX = canvas.width / rect.width;
+            const scaleY = canvas.height / rect.height;
+            let canvasX = (e.clientX - rect.left) * scaleX;
+            let canvasY = (e.clientY - rect.top) * scaleY;
+            canvasX = Math.min(Math.max(canvasX, 5), W-5);
+            canvasY = Math.min(Math.max(canvasY, 10), H-10);
+            return { mx: canvasX, my: canvasY };
+        }
+        
+        function onMouseMove(e) {
+            const { mx, my } = getMousePos(e);
+            mouseX = mx;
+            mouseY = my;
+            updateAimAngleFromMouse();
+        }
+        
+        function onCanvasClick(e) {
+            shootArrow();
+        }
+        
+        // also touch support for mobile
+        function onTouchStart(e) {
+            e.preventDefault();
+            const rect = canvas.getBoundingClientRect();
+            const touch = e.touches[0];
+            const scaleX = canvas.width / rect.width;
+            const scaleY = canvas.height / rect.height;
+            let canvasX = (touch.clientX - rect.left) * scaleX;
+            let canvasY = (touch.clientY - rect.top) * scaleY;
+            canvasX = Math.min(Math.max(canvasX, 5), W-5);
+            canvasY = Math.min(Math.max(canvasY, 10), H-10);
+            mouseX = canvasX;
+            mouseY = canvasY;
+            updateAimAngleFromMouse();
+            shootArrow();
+        }
+        
+        function onTouchMove(e) {
+            e.preventDefault();
+            const rect = canvas.getBoundingClientRect();
+            const touch = e.touches[0];
+            const scaleX = canvas.width / rect.width;
+            const scaleY = canvas.height / rect.height;
+            let canvasX = (touch.clientX - rect.left) * scaleX;
+            let canvasY = (touch.clientY - rect.top) * scaleY;
+            canvasX = Math.min(Math.max(canvasX, 5), W-5);
+            canvasY = Math.min(Math.max(canvasY, 10), H-10);
+            mouseX = canvasX;
+            mouseY = canvasY;
+            updateAimAngleFromMouse();
+        }
+        
+        // ----- ANIMATION LOOP -----
+        function animate() {
+            updateShoot();
+            render();
+            requestAnimationFrame(animate);
+        }
+        
+        // adjust bowY on resize? not needed but if canvas fixed we keep dynamic bowY
+        function setBowAnchor() {
+            // bowY stays at half canvas height (dynamic if needed)
+            bowY = H/2;
+        }
+        
+        // init random balloon start
+        function initGame() {
+            setBowAnchor();
+            respawnBalloon();
+            score = 0;
+            updateScoreUI();
+            state = "aim";
+            aimAngle = 0.35; // slight upward angle for nice first look
+            mouseX = bowX + 70;
+            mouseY = bowY - 15;
+            updateAimAngleFromMouse();
+            // events
+            canvas.addEventListener('mousemove', onMouseMove);
+            canvas.addEventListener('click', onCanvasClick);
+            canvas.addEventListener('touchstart', onTouchStart, {passive: false});
+            canvas.addEventListener('touchmove', onTouchMove, {passive: false});
+            // avoid context menu on canvas
+            canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+        }
+        
+        initGame();
+        animate();
+    })();
+</script>
+</body>
+</html>
